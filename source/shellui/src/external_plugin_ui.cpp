@@ -49,7 +49,7 @@ InventoryResult append_inventory(
   if (g_ui.external_plugins.empty())
     return result;
 
-  plugin_pages::append_plugin_list_links(page, g_ui.external_plugins);
+  plugin_pages::append_plugin_list_links(page, g_ui.external_plugins, settings);
   for (const dynamic_ui::PluginSettingsLink &link : settings) {
     if (find_plugin(link.plugin_id))
       result.matched_settings.push_back(link.control_id);

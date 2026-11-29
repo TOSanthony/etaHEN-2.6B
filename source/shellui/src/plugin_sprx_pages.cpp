@@ -3,6 +3,7 @@
 #include "toolbox_i18n.hpp"
 #include "toolbox_route.hpp"
 
+#include <algorithm>
 #include <string_view>
 
 namespace eta::shellui::plugin_pages {
@@ -42,22 +43,43 @@ static std::string plugin_icon_path(std::string_view id) {
 }
 
 void append_plugin_list_links(
-    ps5ui::Page &page, const std::vector<PluginInventoryItem> &plugins) {
-  for (const PluginInventoryItem &plugin : plugins)
+    ps5ui::Page &page, const std::vector<PluginInventoryItem> &plugins,
+    const std::vector<dynamic_ui::PluginSettingsLink> &settings) {
+  for (const PluginInventoryItem &plugin : plugins) {
+    /* The Plugin Updater must always stay enabled and auto-starting (it is how every
+     * other plugin gets (re)installed), so the generic Run/Auto-start/Delete page would
+     * only invite turning it off by mistake. Skip straight to its own contributed page
+     * (the plugin list to download) instead of the generic per-plugin config page. */
+    if (plugin.plugin_id == "UPDT00001") {
+      const auto it = std::ranges::find(settings, plugin.plugin_id,
+                                        &dynamic_ui::PluginSettingsLink::plugin_id);
+      if (it != settings.end()) {
+        page.link(std::string(kPluginItemPrefix) + plugin.plugin_id, plugin.name,
+                  it->resource, plugin_list_status(plugin.running, plugin.auto_start),
+                  plugin_icon_path(plugin.plugin_id));
+        continue;
+      }
+    }
     page.link(std::string(kPluginItemPrefix) + plugin.plugin_id, plugin.name,
               toolbox::external_plugin_config_xml(plugin.plugin_id),
               plugin_list_status(plugin.running, plugin.auto_start),
               plugin_icon_path(plugin.plugin_id));
+  }
 }
 
 void fill_plugin_config(ps5ui::Page &page, const PluginInventoryItem &plugin,
                         const dynamic_ui::PluginSettingsLink *settings) {
-  page.toggle(std::string(kPluginRunPrefix) + plugin.plugin_id,
-              toolbox_i18n::tr("plugins.external.run"), plugin.running,
-              toolbox_i18n::tr("plugins.external.run.sub"))
-      .toggle(std::string(kPluginAutoStartPrefix) + plugin.plugin_id,
-              toolbox_i18n::tr("plugins.external.autostart"), plugin.auto_start,
-              toolbox_i18n::tr("plugins.external.autostart.sub"));
+  /* The Plugin Updater always stays enabled and auto-starting; its own page (linked
+   * directly from the plugin list, see append_plugin_list_links) is the plugin-download
+   * list, not this generic Run/Auto-start/Delete page. Kept here too in case this page
+   * is ever reached for it some other way. */
+  if (plugin.plugin_id != "UPDT00001")
+    page.toggle(std::string(kPluginRunPrefix) + plugin.plugin_id,
+                toolbox_i18n::tr("plugins.external.run"), plugin.running,
+                toolbox_i18n::tr("plugins.external.run.sub"))
+        .toggle(std::string(kPluginAutoStartPrefix) + plugin.plugin_id,
+                toolbox_i18n::tr("plugins.external.autostart"), plugin.auto_start,
+                toolbox_i18n::tr("plugins.external.autostart.sub"));
   if (settings)
     page.link("id_external_plugin_settings_" + plugin.plugin_id, settings->title,
               settings->resource,

@@ -40,7 +40,8 @@ std::string plugin_list_status(bool running, bool auto_start);
 std::string sprx_list_status(const SprxInventoryItem &entry);
 
 void append_plugin_list_links(
-    ps5ui::Page &page, const std::vector<PluginInventoryItem> &plugins);
+    ps5ui::Page &page, const std::vector<PluginInventoryItem> &plugins,
+    const std::vector<dynamic_ui::PluginSettingsLink> &settings);
 void fill_plugin_config(ps5ui::Page &page, const PluginInventoryItem &plugin,
                         const dynamic_ui::PluginSettingsLink *settings);
 
