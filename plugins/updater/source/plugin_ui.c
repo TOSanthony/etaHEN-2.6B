@@ -22,6 +22,7 @@ static const known_plugin kKnown[] = {
     {"MGAL00001", "Media Gallery"},
     {"NEOP00001", "PS4 Pro Mode"},
     {"ORBM00001", "Orbit Store Manager"},
+    {"NDNS00001", "nanoDNS"},
 };
 
 const char *plugin_label(const char *id) {

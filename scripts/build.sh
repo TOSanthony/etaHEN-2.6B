@@ -444,6 +444,18 @@ main() {
   cp "${BUILD}/orbitmgr/bin/ORBM00001.elf" "${BIN}/orbitmgr.elf"
   ok "built orbitmgr.elf"
 
+  # Phase 2j — nanoDNS (drakmor/nanoDNS DNS proxy, vendored and run as a plugin
+  # thread; distributed via the Plugin Updater)
+  log "Phase 2j: nanoDNS plugin"
+  cmake -S "${ROOT}/plugins/nanodns" -B "${BUILD}/nanodns" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE="${ROOT}/plugins/nanodns/cmake/ps5-toolchain.cmake" \
+    -DPS5_PAYLOAD_SDK="${PS5_PAYLOAD_SDK}"
+  cmake --build "${BUILD}/nanodns" -j"${JOBS}"
+  [[ -f "${BUILD}/nanodns/bin/NDNS00001.elf" ]] || die "missing NDNS00001.elf after plugin build"
+  cp "${BUILD}/nanodns/bin/NDNS00001.elf" "${BIN}/nanodns.elf"
+  ok "built nanodns.elf"
+
   # Phase 3 — bootstrapper (embeds daemon/util + kstuff + assets)
   log "Phase 3/5: bootstrapper"
   build_targets bootstrapper bootstrapper_packed
