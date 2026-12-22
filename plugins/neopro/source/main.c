@@ -53,6 +53,17 @@ static void request_stop(int signal_number) {
     running = 0;
 }
 
+/* Called from the embedded ps-patch-system signal thread (server_signal.cpp), whose own
+ * sigaction(SIGTERM) install replaces this file's signal(SIGTERM, request_stop) once the
+ * worker thread starts the patch server. Without this bridge, SIGTERM would be swallowed
+ * there with no effect: the event loop would never see `running` drop, stop_plugin()/
+ * neo_core_stop() would never run, and the daemon's SIGKILL (500 ms later, e.g. after every
+ * rest-mode wake) would hit the process while SceShellCore may still be hooked and the
+ * GPU/CPU clock + 8 GiB memory overrides are not yet restored. */
+void neo_main_request_stop(void) {
+    running = 0;
+}
+
 static void log_message(plugin_app *app, const char *format, ...) {
     va_list arguments;
     va_start(arguments, format);
@@ -288,6 +299,7 @@ int main(void) {
     app.log_file = fopen(PLUGIN_LOG_PATH, "a");
 
     signal(SIGINT, request_stop);
+    signal(SIGTERM, request_stop);
     signal(SIGPIPE, SIG_IGN);
     (void)syscall(SYS_thr_set_name, -1, PLUGIN_ID ".elf");
     log_message(&app, "[%s] starting %s %s\n", PLUGIN_ID, PLUGIN_NAME, PLUGIN_VERSION);

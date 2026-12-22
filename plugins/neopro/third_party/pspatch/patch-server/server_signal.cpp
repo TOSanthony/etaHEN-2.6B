@@ -41,6 +41,14 @@
 
 void run_patch(int signo, pid_t pid);
 
+/* etaHEN glue (plugins/neopro/source/main.c): flips the main thread's run flag so
+ * run_event_loop() exits and stop_plugin()/neo_core_stop() can unhook ShellCore and
+ * restore the GPU/CPU clock + 8 GiB memory overrides before the process exits. This
+ * sigaction(SIGTERM) install (sigqueue_subscribe below) replaces main.c's own
+ * signal(SIGTERM, ...), so without this call SIGTERM would be swallowed here with no
+ * effect and the daemon's later SIGKILL would hit the process mid-hook. */
+extern "C" void neo_main_request_stop(void);
+
 static bool quit = false;
 
 /**
@@ -57,10 +65,9 @@ static void on_signal(const siginfo_t* si)
             break;
         }
         case SIGTERM:
-        {  // TODO
-            notify("SIGTERM was raised, what do i do now? nya\n");
+        {
+            neo_main_request_stop();
             quit = true;
-            // exit(0);
             break;
         }
     }
