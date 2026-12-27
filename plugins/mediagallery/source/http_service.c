@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "http_server.h"
@@ -47,6 +48,9 @@ int http_service_init(http_service *service, media_store *store, uint16_t port,
     service->port = port;
     service->local_only = local_only ? 1 : 0;
     service->initialized = 1;
+    for (size_t i = 0; i < sizeof(service->conn_fds) / sizeof(service->conn_fds[0]); i++) {
+        service->conn_fds[i] = -1;
+    }
     return 1;
 }
 
@@ -69,6 +73,19 @@ void http_service_stop(http_service *service) {
         http_server_wake(wake_port);
         pthread_join(thread, NULL);
     }
+
+    /* Wake any in-flight connection worker directly (same idea as
+     * http_server_wake() for the listener above) instead of only waiting out
+     * its own I/O timeout: a client that stalls mid-request would otherwise
+     * stay blocked past the drain window below, right up to the daemon's
+     * SIGKILL (500 ms after SIGTERM, on every rest-mode wake). */
+    pthread_mutex_lock(&service->mutex);
+    for (size_t i = 0; i < sizeof(service->conn_fds) / sizeof(service->conn_fds[0]); i++) {
+        if (service->conn_fds[i] >= 0) {
+            (void)shutdown(service->conn_fds[i], SHUT_RDWR);
+        }
+    }
+    pthread_mutex_unlock(&service->mutex);
 
     /* Detached connection workers notice stop_requested and their socket
      * timeouts, then exit; give them a bounded window to drain. */

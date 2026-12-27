@@ -270,7 +270,17 @@ static void wh_watch_reinstall(uint64_t new_gen, uint64_t* cur_gen){
     (void)new_gen;
   }
 }
-/* Serve until a newer install bumps the generation; never returns. */
+/* etaHEN glue (plugins/dashboard/source/wh_runner.c): set by
+ * wh_runner_request_stop(), itself called from main.c's stop_plugin() on
+ * SIGTERM/SIGINT. This loop used to have no way at all to learn the daemon
+ * wants the plugin to stop - it ran forever otherwise (only exiting early
+ * when superseded by a newer install) - so the daemon's SIGKILL, 500 ms
+ * after SIGTERM, could land while this thread held the live SceShellUI hook
+ * from wh_install_once_g(). Checking the flag here lets the loop exit
+ * cleanly (closing its socket) within about a second instead. */
+extern volatile int g_wh_stop_requested;
+
+/* Serve until a newer install bumps the generation, or a stop is requested. */
 void wh_asset_loop(int s, unsigned my, pid_t target, uint64_t start_gen){
   signal(SIGPIPE, SIG_IGN);
   fflush(stdout); fflush(stderr);
@@ -283,6 +293,10 @@ void wh_asset_loop(int s, unsigned my, pid_t target, uint64_t start_gen){
   for (;;) {
     struct pollfd pf = { s, POLLIN, 0 };
     int pr = poll(&pf, 1, 1000);
+    if (g_wh_stop_requested) {
+      wh_flog("assets", "server gen %u stopping (plugin stop requested)", my);
+      close(s); return;
+    }
     if (my && wh_gen_read() > my) {          /* a newer install took over */
       klog_printf("[wc] assets: gen %u superseded, retiring\n", my);
       wh_flog("assets", "server gen %u handed over to a newer install, exiting", my);

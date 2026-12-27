@@ -10,3 +10,12 @@ int wh_runner_restart_now(int restart_delay_s);
 
 /* 1 once the bridge thread has been started. */
 int wh_runner_is_started(void);
+
+/* Tells every Welcome Hub background thread (bridge_thread, restart_now_thread,
+ * wh_asset_loop) a stop was requested, so each exits at its next safe check
+ * instead of blocking/running on regardless. Call from stop_plugin() before
+ * the process may be killed (SIGTERM/SIGINT, including every rest-mode wake).
+ * Does not join any thread (they are detached) and cannot abort a
+ * SceShellUI kill/re-inject sequence already in flight - it only shortens
+ * the plain wait/poll loops around it. */
+void wh_runner_request_stop(void);

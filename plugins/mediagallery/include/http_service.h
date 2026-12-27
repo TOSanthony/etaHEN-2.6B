@@ -19,6 +19,11 @@ typedef struct http_service {
     int             listening;
     int             stop_requested;
     int             active_connections;
+    /* Open client sockets of in-flight connection workers (HTTP_MAX_CONNECTIONS
+     * slots, -1 when empty), so http_service_stop() can shutdown() a stalled
+     * one instead of only waiting out the drain window / its own I/O timeout.
+     * See http_conn_register/unregister in http_server.c. */
+    int             conn_fds[16];
 } http_service;
 
 int http_service_init(http_service *service, media_store *store, uint16_t port,

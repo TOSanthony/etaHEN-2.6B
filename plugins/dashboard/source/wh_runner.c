@@ -19,6 +19,22 @@ static volatile int g_started = 0;
 static int g_restart_shell = 0;
 static int g_restart_delay = 10;
 
+/* Set by wh_runner_request_stop() (called from main.c's stop_plugin() on
+ * SIGTERM/SIGINT). bridge_thread/restart_now_thread are detached (etaHEN's
+ * daemon never joins a plugin's threads, it just SIGTERM-then-SIGKILLs the
+ * whole process, notably on every rest-mode wake), so this flag is the only
+ * way they ever learn a stop was requested. It cannot safely abort a
+ * SceShellUI kill/re-inject sequence already in flight (interrupting that
+ * mid-way could leave no shell running at all, worse than finishing it), but
+ * it lets every plain wait/poll loop - including wh_asset_loop's steady-state
+ * serve loop, which otherwise never returns - exit within about a second
+ * instead of running (or blocking) indefinitely after a stop is known. */
+volatile int g_wh_stop_requested = 0;
+
+void wh_runner_request_stop(void) {
+  g_wh_stop_requested = 1;
+}
+
 extern int sceKernelTerminateProcess(int pid, int *ret);
 #define DECID_AUTH_ID UINT64_C(0x4800000000000022)
 
@@ -53,6 +69,7 @@ static int toolbox_ready_pid(void) {
 /* pid <= 0: any ready marker is fine. Returns 1 when ready, 0 on timeout. */
 static int wait_toolbox_ready(pid_t pid, int timeout_s) {
     for (int i = 0; i < timeout_s; i++) {
+        if (g_wh_stop_requested) return 0;
         int rp = toolbox_ready_pid();
         if (rp > 0 && (pid <= 0 || rp == (int)pid)) { sleep(3); return 1; } /* settle */
         sleep(1);
@@ -65,8 +82,9 @@ static void *bridge_thread(void *arg) {
   wh_flog("installer", "---- WHBridge %s start (etaHEN plugin) ----", WH_VERSION);
   pid_t pid = find_pid("SceShellUI");
   /* At boot the plugin can start before the shell is up: wait up to ~60 s. */
-  for (int i = 0; pid < 0 && i < 60; i++) { sleep(1); pid = find_pid("SceShellUI"); }
+  for (int i = 0; pid < 0 && i < 60 && !g_wh_stop_requested; i++) { sleep(1); pid = find_pid("SceShellUI"); }
   if (pid < 0) { notify("WHBridge failed: ShellUI not found"); return NULL; }
+  if (g_wh_stop_requested) return NULL;
   if (!wait_toolbox_ready(pid, 120))
     LOG("etaHEN toolbox not ready after 120 s, continuing anyway\n");
   { pid_t cur = find_pid("SceShellUI"); if (cur > 0) pid = cur; }
@@ -94,14 +112,18 @@ static void *bridge_thread(void *arg) {
     LOG("restart: restarting SceShellUI (pid %d) after injection\n", (int)pid);
     if (restart_shellui(pid) == 0) {
       pid_t np = -1;
-      /* wait for the old shell to disappear and a new one to appear */
-      for (int i = 0; i < 90; i++) {
+      /* wait for the old shell to disappear and a new one to appear. The old
+       * shell is already gone at this point (restart_shellui succeeded), and
+       * the OS respawns it on its own, so bailing out early on a stop request
+       * just skips our own re-injection - it does not leave the console
+       * without a shell. */
+      for (int i = 0; i < 90 && !g_wh_stop_requested; i++) {
         sleep(1);
         np = find_pid("SceShellUI");
         if (np > 0 && np != pid) break;
         np = -1;
       }
-      if (np > 0) {
+      if (np > 0 && !g_wh_stop_requested) {
         sleep(8); /* let the new shell finish loading before hooking it */
         if (!wait_toolbox_ready(np, 120))
           LOG("restart: etaHEN did not re-hook the new shell (pid %d) within 120 s\n", (int)np);
@@ -144,13 +166,13 @@ static void *restart_now_thread(void *arg) {
   LOG("apply: restarting SceShellUI (pid %d)\n", (int)pid);
   if (restart_shellui(pid) != 0) { LOG("apply: could not terminate SceShellUI\n"); g_restart_busy = 0; return NULL; }
   pid_t np = -1;
-  for (int i = 0; i < 90; i++) {
+  for (int i = 0; i < 90 && !g_wh_stop_requested; i++) {
     sleep(1);
     np = find_pid("SceShellUI");
     if (np > 0 && np != pid) break;
     np = -1;
   }
-  if (np > 0) {
+  if (np > 0 && !g_wh_stop_requested) {
     sleep(8);
     if (!wait_toolbox_ready(np, 120)) LOG("apply: etaHEN did not re-hook the new shell (pid %d)\n", (int)np);
     int reload = 0; uint64_t gen = 0;

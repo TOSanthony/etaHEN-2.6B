@@ -173,6 +173,10 @@ static eta_status start_plugin(plugin_app *app) {
 }
 
 static void stop_plugin(plugin_app *app) {
+    /* Tell bridge_thread/restart_now_thread/wh_asset_loop a stop is coming
+     * before anything else, since they are detached threads the daemon never
+     * joins (see wh_runner_request_stop()). */
+    wh_runner_request_stop();
     if (app->ui_handle != 0) {
         (void)eta_ui_unregister(&app->services, app->ui_handle);
         app->ui_handle = 0;

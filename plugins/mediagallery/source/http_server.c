@@ -928,10 +928,37 @@ static void http_handle_connection(http_service *service, int fd) {
     http_dispatch(&request);
 }
 
+/* Slots in service->conn_fds track open client sockets so
+ * http_service_stop() can shutdown() a stalled one directly, the same way it
+ * already wakes accept() via http_server_wake(). Caller holds no lock. */
+static void http_conn_register(http_service *service, int fd) {
+    pthread_mutex_lock(&service->mutex);
+    for (size_t i = 0; i < sizeof(service->conn_fds) / sizeof(service->conn_fds[0]); i++) {
+        if (service->conn_fds[i] < 0) {
+            service->conn_fds[i] = fd;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&service->mutex);
+}
+
+static void http_conn_unregister(http_service *service, int fd) {
+    pthread_mutex_lock(&service->mutex);
+    for (size_t i = 0; i < sizeof(service->conn_fds) / sizeof(service->conn_fds[0]); i++) {
+        if (service->conn_fds[i] == fd) {
+            service->conn_fds[i] = -1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&service->mutex);
+}
+
 static void *http_connection_main(void *argument) {
     http_connection *connection = (http_connection *)argument;
 
+    http_conn_register(connection->service, connection->fd);
     http_handle_connection(connection->service, connection->fd);
+    http_conn_unregister(connection->service, connection->fd);
     close(connection->fd);
 
     pthread_mutex_lock(&connection->service->mutex);

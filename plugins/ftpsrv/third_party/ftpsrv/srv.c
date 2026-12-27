@@ -41,6 +41,48 @@ along with this program; see the file COPYING. If not, see
 static _Atomic bool ftp_stop_requested = false;
 static _Atomic int ftp_server_fd = -1;
 
+/* Per-connection control sockets, so ftp_server_stop() can wake them the same
+ * way it wakes accept() on the listening socket above. Each ftp_thread()
+ * blocks in read() on its control fd with a 600s timeout (FTP_CTRL_TIMEOUT_SEC
+ * in io.c) - without this, an idle or mid-transfer client left connected
+ * when the console enters rest mode would still be blocked there, unaware of
+ * ftp_stop_requested, when the daemon's SIGKILL lands (500 ms after SIGTERM,
+ * on every rest-mode wake), possibly mid-operation while the plugin holds the
+ * elevated kernel credentials ETA_PLUGIN_CAP_KERNEL grants it. */
+static pthread_mutex_t ftp_conns_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int ftp_conns[FTP_LISTEN_BACKLOG];
+static int ftp_conns_init_done = 0;
+
+static void
+ftp_conn_register(int fd) {
+  pthread_mutex_lock(&ftp_conns_mutex);
+  if(!ftp_conns_init_done) {
+    for(size_t i = 0; i < FTP_LISTEN_BACKLOG; i++) {
+      ftp_conns[i] = -1;
+    }
+    ftp_conns_init_done = 1;
+  }
+  for(size_t i = 0; i < FTP_LISTEN_BACKLOG; i++) {
+    if(ftp_conns[i] < 0) {
+      ftp_conns[i] = fd;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&ftp_conns_mutex);
+}
+
+static void
+ftp_conn_unregister(int fd) {
+  pthread_mutex_lock(&ftp_conns_mutex);
+  for(size_t i = 0; i < FTP_LISTEN_BACKLOG; i++) {
+    if(ftp_conns[i] == fd) {
+      ftp_conns[i] = -1;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&ftp_conns_mutex);
+}
+
 #ifndef FTP_MAX_LINE
 #define FTP_MAX_LINE 8192
 #endif
@@ -371,10 +413,15 @@ ftp_thread(void *args) {
   reader.fd = env.active_fd;
 
   io_set_socket_opts(env.active_fd, 0);
+  ftp_conn_register(env.active_fd);
 
   running = !ftp_greet(&env);
 
   while(running) {
+    if(atomic_load_explicit(&ftp_stop_requested, memory_order_acquire)) {
+      break;
+    }
+
     if(!(line = ftp_readline(&reader))) {
       if(reader.timed_out) {
         ftp_active_printf(&env, "421 Control connection timed out\r\n");
@@ -399,6 +446,8 @@ ftp_thread(void *args) {
 
     free(line);
   }
+
+  ftp_conn_unregister(env.active_fd);
 
   if(env.copy_thread_valid) {
     pthread_join(env.copy_thread, NULL);
@@ -582,6 +631,19 @@ ftp_server_stop(void) {
      * thread may still be using.  ftp_serve performs the final close. */
     (void)shutdown(fd, SHUT_RDWR);
   }
+
+  /* Same idea for every connected client's control socket: wake its
+   * ftp_thread() out of a (possibly 600s-timeout) blocking read so it can
+   * notice ftp_stop_requested and exit on its own, instead of staying
+   * blocked until the daemon kills the process outright. ftp_thread() does
+   * the final close itself once read() returns. */
+  pthread_mutex_lock(&ftp_conns_mutex);
+  for(size_t i = 0; i < FTP_LISTEN_BACKLOG; i++) {
+    if(ftp_conns[i] >= 0) {
+      (void)shutdown(ftp_conns[i], SHUT_RDWR);
+    }
+  }
+  pthread_mutex_unlock(&ftp_conns_mutex);
 }
 
 int
